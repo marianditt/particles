@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { anneal, sampledRadius, type AnnealingConfig } from './annealing';
+import { anneal, gridPlacement, orderViolation, sampledRadius, type AnnealingConfig } from './annealing';
 import { evaluateArrangement } from './evaluator';
 
 const config: AnnealingConfig = {
@@ -23,25 +23,67 @@ describe('sampled simulated annealing', () => {
     const centered = [{ x: 0, y: 0 }];
     expect(sampledRadius(4, 2, centered, 4)).toBeLessThan(evaluateArrangement(4, 2, centered).radius);
     const oneParticle = await anneal({ ...config, width: 4, particleCount: 1 }, () => {}, () => false);
-    expect(oneParticle.bestRadius).toBeCloseTo(Math.hypot(4, 2) / 2, 12);
+    expect(oneParticle.globalBest.radius).toBeCloseTo(Math.hypot(4, 2) / 2, 12);
     const result = await anneal(config, () => {}, () => false);
-    const exact = evaluateArrangement(config.width, config.height, result.centers);
-    expect(result.bestRadius).toBe(exact.radius);
-    expect(result.bestRadius).toBeGreaterThanOrEqual(sampledRadius(config.width, config.height, result.centers, config.directionCount));
-    expect(result.bestRadius).toBeLessThan(Math.hypot(config.width, config.height) / 2);
+    const exact = evaluateArrangement(config.width, config.height, result.globalBest.centers);
+    expect(result.globalBest.radius).toBe(exact.radius);
+    expect(result.globalBest.radius).toBeGreaterThanOrEqual(sampledRadius(config.width, config.height, result.globalBest.centers, config.directionCount));
+    expect(result.globalBest.radius).toBeLessThan(Math.hypot(config.width, config.height) / 2);
     expect(result.status).toBe('best-known');
     expect(result.certification).toMatch(/not certified/);
-    for (const point of result.centers) {
+    for (const point of result.globalBest.centers) {
       expect(Math.abs(point.x)).toBeLessThanOrEqual(config.width / 2);
       expect(Math.abs(point.y)).toBeLessThanOrEqual(config.height / 2);
+    }
+  });
+
+  it('places particles on a permutation grid and keeps the final ordering valid', async () => {
+    const four = { ...config, width: 8, height: 4, particleCount: 4, iterations: 3000 };
+    let state = 5;
+    const placement = gridPlacement(8, 4, 4, () => (state = (state * 16807) % 2147483647) / 2147483647);
+    expect([...placement.columns].sort()).toEqual([0, 1, 2, 3]);
+    expect([...placement.rows].sort()).toEqual([0, 1, 2, 3]);
+    placement.centers.forEach((point, i) => {
+      expect(point.x).toBeCloseTo(-4 + (placement.columns[i] + 0.5) * 2);
+      expect(point.y).toBeCloseTo(-2 + (placement.rows[i] + 0.5));
+    });
+    expect(orderViolation(placement.centers, placement.columns, placement.rows)).toBe(0);
+    const result = await anneal(four, () => {}, () => false);
+    expect(result.restart).toBe(four.restarts);
+    expect(result.globalBest.radius).toBeLessThanOrEqual(result.restartBest.radius);
+    for (const best of [result.globalBest, result.restartBest]) {
+      expect(best.path[0]).toEqual(best.initialCenters);
+      expect(best.path.at(-1)).toEqual(best.centers);
+      const { columns, rows } = (() => {
+        const rank = (axis: 'x' | 'y') => {
+          const initialOrder = best.initialCenters.map((p, i) => [p[axis], i]).sort((a, b) => a[0] - b[0]);
+          const ranks: number[] = [];
+          initialOrder.forEach(([, i], r) => { ranks[i] = r; });
+          return ranks;
+        };
+        return { columns: rank('x'), rows: rank('y') };
+      })();
+      for (const snapshot of best.path) {
+        expect(orderViolation(snapshot, columns, rows)).toBe(0);
+        for (const ranks of [columns, rows]) {
+          const axis = ranks === columns ? 'x' : 'y';
+          for (let i = 0; i < snapshot.length; i++) {
+            for (let j = 0; j < snapshot.length; j++) {
+              if (ranks[i] < ranks[j]) expect(snapshot[i][axis]).toBeLessThan(snapshot[j][axis]);
+            }
+          }
+        }
+      }
+      const radii = best.path.map((snapshot) => evaluateArrangement(four.width, four.height, snapshot).radius);
+      for (let i = 1; i < radii.length; i++) expect(radii[i]).toBeLessThan(radii[i - 1]);
     }
   });
 
   it('is reproducible with a fixed seed', async () => {
     const first = await anneal(config, () => {}, () => false);
     const second = await anneal(config, () => {}, () => false);
-    expect(first.centers).toEqual(second.centers);
-    expect(first.bestRadius).toBe(second.bestRadius);
+    expect(first.globalBest.centers).toEqual(second.globalBest.centers);
+    expect(first.globalBest.radius).toBe(second.globalBest.radius);
   });
 
   it('preserves a validated result when cancelled after yielding', async () => {
@@ -51,6 +93,6 @@ describe('sampled simulated annealing', () => {
       if (++updates === 2) setTimeout(() => { cancelled = true; }, 0);
     }, () => cancelled);
     expect(result.status).toBe('cancelled');
-    expect(result.bestRadius).toBe(evaluateArrangement(config.width, config.height, result.centers).radius);
+    expect(result.globalBest.radius).toBe(evaluateArrangement(config.width, config.height, result.globalBest.centers).radius);
   });
 });

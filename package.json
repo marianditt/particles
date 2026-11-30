@@ -5,11 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "npm run build && esbuild src/main.ts src/worker.ts --bundle --outdir=dist/assets --format=esm --target=es2022 --external:node:* --servedir=dist --watch=forever",
-    "build": "tsc --noEmit && esbuild src/main.ts src/worker.ts --bundle --outdir=dist/assets --format=esm --target=es2022 --external:node:* && mkdir -p dist/assets/solver-assets && cp node_modules/highs/build/highs.wasm dist/assets/solver-assets/highs.wasm && cp index.html dist/index.html",
+    "build": "tsc --noEmit && esbuild src/main.ts src/worker.ts --bundle --outdir=dist/assets --format=esm --target=es2022 --external:node:* && cp index.html dist/index.html",
     "test": "vitest run"
-  },
-  "dependencies": {
-    "highs": "^1.16.0"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

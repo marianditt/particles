@@ -12,7 +12,7 @@
       <div>
         <p class="eyebrow">GEOMETRIC OPTIMIZATION</p>
         <h1>Particle blocking optimizer</h1>
-      </div>
+          </div>
       <p class="header-note">Minimize the common disk radius that intersects every line crossing a rectangle.</p>
     </header>
 
@@ -21,13 +21,9 @@
         <div class="section-title">
           <div>
             <p class="eyebrow">PROBLEM SETUP</p>
-            <h2 id="input-heading">Rectangle and solver</h2>
+            <h2 id="input-heading">Rectangle and annealing</h2>
           </div>
           <span class="scope">1–10 particles</span>
-        </div>
-        <div class="solver-tabs" role="tablist" aria-label="Optimization approach">
-          <button id="tab-global" type="button" role="tab" aria-selected="true" aria-controls="global-options">Global solver</button>
-          <button id="tab-annealing" type="button" role="tab" aria-selected="false" aria-controls="annealing-options" tabindex="-1">Simulated annealing</button>
         </div>
         <form id="config">
           <div class="fields">
@@ -47,34 +43,8 @@
               <input id="runtime" name="runtime" type="number" min="0.001" step="any" value="60" required />
             </label>
           </div>
-          <fieldset id="global-options" role="tabpanel" aria-labelledby="tab-global">
-            <div class="fields">
-            <label>Target absolute gap
-              <input id="tolerance" name="tolerance" type="number" min="0.000000001" step="any" value="0.001" required />
-            </label>
-            <label>DE population
-              <input id="population" name="population" type="number" min="4" step="1" value="60" required />
-            </label>
-            <label>DE generations / restart
-              <input id="generations" name="generations" type="number" min="1" step="1" value="1000" required />
-            </label>
-            <label>Independent restarts
-              <input id="restarts" name="restarts" type="number" min="1" step="1" value="3" required />
-            </label>
-            <label>Initial LP directions
-              <input id="directions" name="directions" type="number" min="4" max="180" step="1" value="8" required />
-            </label>
-            <label>Maximum explored nodes
-              <input id="maxNodes" name="maxNodes" type="number" min="1" step="1" value="20000" required />
-            </label>
-            <label>Maximum open nodes
-              <input id="maxOpenNodes" name="maxOpenNodes" type="number" min="1" step="1" value="10000" required />
-            </label>
-            </div>
-            <label class="check-label global-check"><input id="global" type="checkbox" checked /> Run global branch-and-bound</label>
-          </fieldset>
-          <fieldset id="annealing-options" role="tabpanel" aria-labelledby="tab-annealing" hidden disabled>
-            <p class="solver-note">Sampled directions guide a heuristic search; results are not globally certified.</p>
+          <fieldset id="annealing-options">
+            <p class="solver-note">Simulated annealing starts from a random n×n grid placement (one particle per row and column) and keeps the grid ordering along x and y. Results are not globally certified.</p>
             <div class="fields">
               <label>Sampled directions
                 <input id="annealingDirections" type="number" min="4" max="720" step="1" value="64" required />
@@ -86,6 +56,8 @@
                 <input id="annealingRestarts" type="number" min="1" step="1" value="3" required />
               </label>
             </div>
+            <label class="check-label"><input id="showGrid" type="checkbox" /> Show initial grid positions</label>
+            <label class="check-label"><input id="showPaths" type="checkbox" /> Show center paths</label>
           </fieldset>
           <div class="controls">
             <div class="button-row">
@@ -106,9 +78,11 @@
               <p class="eyebrow">ARRANGEMENT</p>
               <h2 id="visual-heading">Geometry</h2>
             </div>
-            <span class="hint">Scroll to zoom · drag to pan</span>
+                      </div>
+          <div class="canvas-pair">
+            <figure><figcaption>Best of current restart</figcaption><div class="canvas-wrap"><canvas id="canvas-restart" aria-label="Best arrangement of the current restart"></canvas></div></figure>
+            <figure><figcaption>Global best</figcaption><div class="canvas-wrap"><canvas id="canvas-global" aria-label="Global best arrangement"></canvas></div></figure>
           </div>
-          <div class="canvas-wrap"><canvas id="canvas" aria-label="Rectangle and particle disks"></canvas></div>
           <p id="critical" class="critical-note">Start an optimization to inspect its best-known arrangement.</p>
         </section>
 
