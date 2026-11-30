@@ -1,4 +1,4 @@
-import { evaluateArrangement, type Evaluation } from './evaluator';
+import { evaluateArrangement, evaluateDirection, type Evaluation } from './evaluator';
 import { Rectangle, type Point } from './geometry';
 
 export interface AnnealingConfig {
@@ -87,32 +87,20 @@ function validOrdering(centers: readonly Point[], columns: readonly number[], ro
 }
 
 function sampledEvaluation(width: number, height: number, centers: readonly Point[], directionCount: number): CurrentState['evaluation'] {
-  let radius = -Infinity;
-  let criticalAngle = 0;
-  let activeConstraint: Evaluation['activeConstraint'] = { type: 'left-boundary', particleIndices: [0] };
-  const consider = (value: number, theta: number, type: Evaluation['activeConstraint']['type'], first: number, second?: number) => {
-    if (value > radius) {
-      radius = value;
-      criticalAngle = theta;
-      activeConstraint = { type, particleIndices: second === undefined ? [first] : [first, second] };
-    }
-  };
+  const geometry = new Rectangle(width, height);
+  const limit = Math.atan2(width, height);
+  const leftCount = Math.floor((directionCount - 1) / 2);
+  const rightCount = directionCount - 1 - leftCount;
+  let best: CurrentState['evaluation'] | undefined;
   for (let i = 0; i < directionCount; i++) {
-    const theta = i * Math.PI / directionCount;
-    const cosine = Math.cos(theta);
-    const sine = Math.sin(theta);
-    const support = (width * Math.abs(cosine) + height * Math.abs(sine)) / 2;
-    const projections = centers.map((point, index) => ({ index, value: point.x * cosine + point.y * sine }))
-      .sort((a, b) => a.value - b.value || a.index - b.index);
-    consider(projections[0].value + support, theta, 'left-boundary', projections[0].index);
-    const last = projections[projections.length - 1];
-    consider(support - last.value, theta, 'right-boundary', last.index);
-    for (let j = 1; j < projections.length; j++) {
-      consider((projections[j].value - projections[j - 1].value) / 2, theta, 'adjacent-gap',
-        projections[j - 1].index, projections[j].index);
-    }
+    const theta = i <= leftCount
+      ? -limit + limit * i / leftCount
+      : limit * (i - leftCount) / rightCount;
+    const evaluation = evaluateDirection(geometry, centers, theta);
+    if (!best || evaluation.radius > best.radius) best = evaluation;
   }
-  return { radius, criticalAngle, activeConstraint };
+  if (!best) throw new RangeError('At least one sampled direction is required');
+  return best;
 }
 
 export function sampledRadius(width: number, height: number, centers: readonly Point[], directionCount: number): number {
@@ -144,7 +132,7 @@ export async function anneal(
   let currentState!: CurrentState;
   const progress = (status: AnnealingStatus, phase: string): AnnealingProgress => ({
     status, phase,
-    certification: 'Heuristic solution; the current radius uses sampled directions. Best radii are validated over all directions, but global optimality is not certified.',
+    certification: 'Heuristic solution; the current radius uses sampled top-to-bottom lines. Best radii are validated over all such lines, but global optimality is not certified.',
     restartBest, globalBest: globalBest ?? restartBest, current: currentState,
     restart: Math.min(restart + 1, config.restarts), evaluations, elapsedMs: performance.now() - started, seed: config.seed,
   });

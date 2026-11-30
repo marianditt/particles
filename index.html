@@ -13,7 +13,7 @@
         <p class="eyebrow">GEOMETRIC OPTIMIZATION</p>
         <h1>Particle blocking optimizer</h1>
           </div>
-      <p class="header-note">Minimize the common disk radius that intersects every line crossing a rectangle.</p>
+      <p class="header-note">Minimize the common disk radius that intersects every line crossing both the top and bottom of a rectangle.</p>
     </header>
 
     <main>
@@ -44,7 +44,7 @@
           </div>
           <fieldset id="annealing-options">
             <p class="solver-note">Simulated annealing starts from a random n×n grid placement (one particle per row and column) and keeps the grid ordering along x and y. Results are not globally certified.</p>
-            <p class="solver-note">Disks may overlap: the radius must block every line crossing the rectangle, not pack non-overlapping disks. Large particle counts can take substantially longer to validate.</p>
+            <p class="solver-note">Disks may overlap: the radius must block every line crossing both the top and bottom edges, not pack non-overlapping disks. Large particle counts can take substantially longer to validate.</p>
             <div class="fields">
               <label>Sampled directions
                 <input id="annealingDirections" type="number" min="4" max="720" step="1" value="64" required />

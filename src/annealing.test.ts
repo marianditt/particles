@@ -17,13 +17,14 @@ describe('sampled simulated annealing', () => {
   it('checks boundary and adjacent-gap constraints in sampled directions', () => {
     expect(sampledRadius(10, 2, [{ x: -4, y: 0 }, { x: 4, y: 0 }], 4)).toBeCloseTo(4);
     expect(sampledRadius(10, 2, [{ x: 2, y: 0 }], 4)).toBeCloseTo(7);
+    expect(sampledRadius(2, 8, [{ x: 0, y: 0 }], 4)).toBeCloseTo(1);
   });
 
   it('reports the continuous-angle radius rather than an underestimated sample', async () => {
-    const centered = [{ x: 0, y: 0 }];
-    expect(sampledRadius(4, 2, centered, 4)).toBeLessThan(evaluateArrangement(4, 2, centered).radius);
+    const centers = [{ x: -1, y: 0 }, { x: 1, y: 1 }];
+    expect(sampledRadius(4, 2, centers, 4)).toBeLessThan(evaluateArrangement(4, 2, centers).radius);
     const oneParticle = await anneal({ ...config, width: 4, particleCount: 1 }, () => {}, () => false);
-    expect(oneParticle.globalBest.radius).toBeCloseTo(Math.hypot(4, 2) / 2, 12);
+    expect(oneParticle.globalBest.radius).toBeCloseTo(2, 12);
     const result = await anneal(config, () => {}, () => false);
     const exact = evaluateArrangement(config.width, config.height, result.globalBest.centers);
     expect(result.globalBest.radius).toBe(exact.radius);

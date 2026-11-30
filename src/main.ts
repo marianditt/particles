@@ -1,5 +1,5 @@
 import './style.css';
-import { evaluateArrangement } from './evaluator';
+import { evaluateArrangement, topBottomInterval } from './evaluator';
 import { Rectangle, type Point } from './geometry';
 import type { AnnealingConfig, AnnealingProgress, BestState, CurrentState } from './annealing';
 
@@ -324,7 +324,7 @@ function drawState(canvas: HTMLCanvasElement, best: DisplayState | null, width: 
   const angle = best.evaluation.criticalAngle;
   const cosine = Math.cos(angle), sine = Math.sin(angle);
   const constraint = best.evaluation.activeConstraint;
-  const [lower, upper] = geometry.projectionInterval(angle);
+  const [lower, upper] = topBottomInterval(geometry, angle);
   const a = best.centers[constraint.particleIndices[0]];
   const b = best.centers[constraint.particleIndices[1]];
   const t = constraint.type === 'left-boundary' ? lower : constraint.type === 'right-boundary' ? upper :
