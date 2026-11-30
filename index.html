@@ -23,28 +23,28 @@
             <p class="eyebrow">PROBLEM SETUP</p>
             <h2 id="input-heading">Rectangle and annealing</h2>
           </div>
-          <span class="scope">1–10 particles</span>
         </div>
-        <form id="config">
+        <form id="config" novalidate>
           <div class="fields">
             <label>Width
-              <input id="width" name="width" type="number" min="0.000001" step="any" required placeholder="e.g. 10" />
+              <input id="width" name="width" type="number" min="0" step="any" required placeholder="e.g. 10" />
             </label>
             <label>Height
-              <input id="height" name="height" type="number" min="0.000001" step="any" required placeholder="e.g. 6" />
+              <input id="height" name="height" type="number" min="0" step="any" required placeholder="e.g. 6" />
             </label>
             <label>Particles
-              <input id="particleCount" name="particleCount" type="number" min="1" max="10" step="1" required />
+              <input id="particleCount" name="particleCount" type="number" min="1" step="1" required />
             </label>
             <label>Random seed
-              <input id="seed" name="seed" type="number" min="0" step="1" value="1" required />
+              <input id="seed" name="seed" type="number" min="0" max="4294967295" step="1" value="1" required />
             </label>
             <label>Maximum runtime (seconds)
-              <input id="runtime" name="runtime" type="number" min="0.001" step="any" value="60" required />
+              <input id="runtime" name="runtime" type="number" min="0" step="any" value="60" required />
             </label>
           </div>
           <fieldset id="annealing-options">
             <p class="solver-note">Simulated annealing starts from a random n×n grid placement (one particle per row and column) and keeps the grid ordering along x and y. Results are not globally certified.</p>
+            <p class="solver-note">Disks may overlap: the radius must block every line crossing the rectangle, not pack non-overlapping disks. Large particle counts can take substantially longer to validate.</p>
             <div class="fields">
               <label>Sampled directions
                 <input id="annealingDirections" type="number" min="4" max="720" step="1" value="64" required />
@@ -57,7 +57,7 @@
               </label>
             </div>
             <label class="check-label"><input id="showGrid" type="checkbox" /> Show initial grid positions</label>
-            <label class="check-label"><input id="showPaths" type="checkbox" /> Show center paths</label>
+            <label class="check-label"><input id="showPaths" type="checkbox" /> Show improvement paths</label>
           </fieldset>
           <div class="controls">
             <div class="button-row">
@@ -80,7 +80,7 @@
             </div>
                       </div>
           <div class="canvas-pair">
-            <figure><figcaption>Best of current restart</figcaption><div class="canvas-wrap"><canvas id="canvas-restart" aria-label="Best arrangement of the current restart"></canvas></div></figure>
+            <figure><figcaption>Current iteration (sampled radius)</figcaption><div class="canvas-wrap"><canvas id="canvas-restart" aria-label="Current arrangement of the current restart"></canvas></div></figure>
             <figure><figcaption>Global best</figcaption><div class="canvas-wrap"><canvas id="canvas-global" aria-label="Global best arrangement"></canvas></div></figure>
           </div>
           <p id="critical" class="critical-note">Start an optimization to inspect its best-known arrangement.</p>
@@ -96,21 +96,7 @@
           <p id="phase" class="phase">Idle</p>
           <p id="certification" class="certification">No result yet</p>
           <div id="stats" class="stats"></div>
-          <div class="result-actions">
-            <button id="json" type="button" class="secondary" disabled>Export JSON</button>
-            <button id="csv" type="button" class="secondary" disabled>Export CSV</button>
-          </div>
         </section>
-      </section>
-
-      <section class="panel result-panel" aria-labelledby="result-heading">
-        <div class="section-title compact">
-          <div>
-            <p class="eyebrow">BEST ARRANGEMENT</p>
-            <h2 id="result-heading">Results</h2>
-          </div>
-        </div>
-        <div id="coordinates" class="coordinates">Coordinates will appear when an arrangement is available.</div>
       </section>
     </main>
     <script type="module" src="./assets/main.js"></script>

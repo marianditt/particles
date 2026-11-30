@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { anneal, gridPlacement, orderViolation, sampledRadius, type AnnealingConfig } from './annealing';
+import { anneal, gridPlacement, orderViolation, sampledRadius, type AnnealingConfig, type CurrentState } from './annealing';
 import { evaluateArrangement } from './evaluator';
 
 const config: AnnealingConfig = {
@@ -84,6 +84,40 @@ describe('sampled simulated annealing', () => {
     const second = await anneal(config, () => {}, () => false);
     expect(first.globalBest.centers).toEqual(second.globalBest.centers);
     expect(first.globalBest.radius).toBe(second.globalBest.radius);
+  });
+
+  it('reports the current state at every iteration while paths retain only improvements', async () => {
+    const run = { ...config, iterations: 60, restarts: 2 };
+    const iterations: { current: CurrentState; iteration: number; restart: number }[] = [];
+    const bestPaths: CurrentState['centers'][][] = [];
+    const result = await anneal(run, (progress) => {
+      bestPaths.push(progress.restartBest.path);
+    }, () => false, (current, iteration, restart) => {
+      iterations.push({ current, iteration, restart });
+    });
+    expect(iterations).toHaveLength(run.iterations * run.restarts);
+    expect(iterations.map(({ iteration }) => iteration)).toEqual([
+      ...Array.from({ length: run.iterations }, (_, i) => i + 1),
+      ...Array.from({ length: run.iterations }, (_, i) => i + 1),
+    ]);
+    expect(iterations[run.iterations].restart).toBe(2);
+    expect(result.current).toEqual(iterations.at(-1)!.current);
+    expect(iterations.some(({ current }) => !bestPaths.some((path) =>
+      path.some((centers) => JSON.stringify(centers) === JSON.stringify(current.centers))))).toBe(true);
+    for (const { current } of iterations) {
+      expect(current.evaluation.radius).toBe(sampledRadius(run.width, run.height, current.centers, run.directionCount));
+    }
+    for (const path of bestPaths) {
+      const radii = path.map((centers) => evaluateArrangement(run.width, run.height, centers).radius);
+      for (let i = 1; i < radii.length; i++) expect(radii[i]).toBeLessThan(radii[i - 1]);
+    }
+  });
+
+  it('optimizes more than ten particles with a continuously validated radius', async () => {
+    const larger = { ...config, particleCount: 15, iterations: 3, restarts: 1 };
+    const result = await anneal(larger, () => {}, () => false);
+    expect(result.globalBest.centers).toHaveLength(15);
+    expect(result.globalBest.radius).toBe(evaluateArrangement(larger.width, larger.height, result.globalBest.centers).radius);
   });
 
   it('preserves a validated result when cancelled after yielding', async () => {
