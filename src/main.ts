@@ -28,6 +28,9 @@ const criticalElement = $('critical');
 let worker: Worker | null = null;
 let lastProgress: AnnealingProgress | null = null;
 let lastConfig: AnnealingConfig | null = null;
+const currentFrameIntervalMs = 1000 / 30;
+let lastCurrentFrameAt = 0;
+let pendingCurrentFrame: number | null = null;
 
 const numberInputs = Array.from(form.querySelectorAll<HTMLInputElement>('input[type="number"]'));
 for (const input of numberInputs) {
@@ -355,6 +358,18 @@ function drawState(canvas: HTMLCanvasElement, best: DisplayState | null, width: 
 }
 
 function drawCurrent(): void {
+  const now = performance.now();
+  const wait = currentFrameIntervalMs - (now - lastCurrentFrameAt);
+  if (wait > 0) {
+    if (pendingCurrentFrame === null) {
+      pendingCurrentFrame = window.setTimeout(() => {
+        pendingCurrentFrame = null;
+        drawCurrent();
+      }, wait);
+    }
+    return;
+  }
+  lastCurrentFrameAt = now;
   const width = lastConfig?.width ?? Number(widthInput.value);
   const height = lastConfig?.height ?? Number(heightInput.value);
   const progress = lastProgress;
