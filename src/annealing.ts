@@ -1,6 +1,5 @@
 import { evaluateArrangement, type Evaluation } from './evaluator';
 import { Rectangle, type Point } from './geometry';
-import type { SolverProgress, SolverStatus } from './solver';
 
 export interface AnnealingConfig {
   width: number;
@@ -11,6 +10,74 @@ export interface AnnealingConfig {
   iterations: number;
   restarts: number;
   directionCount: number;
+}
+
+export type AnnealingStatus = 'running' | 'best-known' | 'resource-limit' | 'cancelled';
+
+export interface BestState {
+  radius: number;
+  centers: Point[];
+  evaluation: Evaluation;
+  initialCenters: Point[];
+  // Centers at each improvement, starting with the initial grid placement.
+  path: Point[][];
+}
+
+export interface AnnealingProgress {
+  status: AnnealingStatus;
+  phase: string;
+  certification: string;
+  restartBest: BestState;
+  globalBest: BestState;
+  restart: number;
+  evaluations: number;
+  elapsedMs: number;
+  seed: number;
+}
+
+export function gridPlacement(
+  width: number,
+  height: number,
+  count: number,
+  random: () => number,
+): { centers: Point[]; columns: number[]; rows: number[] } {
+  const shuffled = () => {
+    const values = Array.from({ length: count }, (_, index) => index);
+    for (let i = count - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [values[i], values[j]] = [values[j], values[i]];
+    }
+    return values;
+  };
+  const columns = shuffled();
+  const rows = shuffled();
+  const centers = columns.map((column, i) => ({
+    x: width * ((column + 0.5) / count - 0.5),
+    y: height * ((rows[i] + 0.5) / count - 0.5),
+  }));
+  return { centers, columns, rows };
+}
+
+// The penalty measures reversed adjacent pairs; ties are handled separately.
+export function orderViolation(centers: readonly Point[], columns: readonly number[], rows: readonly number[]): number {
+  let total = 0;
+  for (const [axis, ranks] of [['x', columns], ['y', rows]] as const) {
+    const order = ranks.map((_, i) => i).sort((a, b) => ranks[a] - ranks[b]);
+    for (let k = 1; k < order.length; k++) {
+      total += Math.max(0, centers[order[k - 1]][axis] - centers[order[k]][axis]);
+    }
+  }
+  return total;
+}
+
+function validOrdering(centers: readonly Point[], columns: readonly number[], rows: readonly number[]): boolean {
+  for (const [axis, ranks] of [['x', columns], ['y', rows]] as const) {
+    const order = ranks.map((_, i) => i).sort((a, b) => ranks[a] - ranks[b]);
+    for (let k = 1; k < order.length; k++) {
+      if (centers[order[k - 1]][axis] >= centers[order[k]][axis]) return false;
+    }
+  }
+  return true;
 }
 
 export function sampledRadius(width: number, height: number, centers: readonly Point[], directionCount: number): number {
@@ -31,9 +98,9 @@ export function sampledRadius(width: number, height: number, centers: readonly P
 
 export async function anneal(
   config: AnnealingConfig,
-  onProgress: (progress: SolverProgress) => void,
+  onProgress: (progress: AnnealingProgress) => void,
   isCancelled: () => boolean,
-): Promise<SolverProgress> {
+): Promise<AnnealingProgress> {
   const started = performance.now();
   const geometry = new Rectangle(config.width, config.height);
   let state = config.seed >>> 0;
@@ -44,76 +111,101 @@ export async function anneal(
     value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
     return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
   };
-  let bestCenters: Point[] = Array.from({ length: config.particleCount }, () => ({ x: 0, y: 0 }));
-  let bestEvaluation: Evaluation = evaluateArrangement(config.width, config.height, bestCenters);
+  const copy = (centers: readonly Point[]) => centers.map((point) => ({ ...point }));
   let evaluations = 0;
-  const lowerRaw = Math.hypot(config.width, config.height) / (2 * config.particleCount);
-  const lowerBound = Math.max(0, lowerRaw - 1e-9 * Math.max(1, lowerRaw));
-  const progress = (status: SolverStatus, phase: string): SolverProgress => {
-    const upperBound = bestEvaluation.radius + 1e-9 * Math.max(1, bestEvaluation.radius);
-    const absoluteGap = Math.max(0, upperBound - lowerBound);
-    return {
-      status, phase,
-      certification: 'Heuristic solution; sampled directions guide the search. The displayed radius is validated over all directions, but global optimality is not certified.',
-      bestRadius: bestEvaluation.radius, upperBound, lowerBound, absoluteGap,
-      relativeGap: absoluteGap / Math.max(upperBound, Number.MIN_VALUE),
-      centers: bestCenters, evaluation: bestEvaluation,
-      exploredNodes: 0, prunedNodes: 0, remainingNodes: 0,
-      heuristicEvaluations: evaluations, elapsedMs: performance.now() - started, seed: config.seed,
-    };
-  };
+  let restart = 0;
+  let globalRestart = -1;
+  let restartBest!: BestState;
+  let globalBest: BestState | null = null;
+  const progress = (status: AnnealingStatus, phase: string): AnnealingProgress => ({
+    status, phase,
+    certification: 'Heuristic solution; sampled directions guide the search. The displayed radius is validated over all directions, but global optimality is not certified.',
+    restartBest, globalBest: globalBest ?? restartBest,
+    restart: Math.min(restart + 1, config.restarts), evaluations, elapsedMs: performance.now() - started, seed: config.seed,
+  });
   const score = (centers: Point[]) => {
     evaluations++;
     return sampledRadius(config.width, config.height, centers, config.directionCount);
   };
+  // Only order-valid arrangements may become a best state.
   const consider = (centers: Point[]) => {
     const evaluation = evaluateArrangement(config.width, config.height, centers);
-    if (evaluation.radius < bestEvaluation.radius) {
-      bestCenters = centers.map((point) => ({ ...point }));
-      bestEvaluation = evaluation;
+    if (evaluation.radius >= restartBest.radius) return;
+    restartBest = {
+      ...restartBest, radius: evaluation.radius, centers: copy(centers), evaluation,
+      path: [...restartBest.path, copy(centers)],
+    };
+    if (!globalBest || evaluation.radius < globalBest.radius) {
+      const path = globalRestart === restart && globalBest
+        ? [...globalBest.path, copy(centers)]
+        : [copy(restartBest.initialCenters), copy(centers)];
+      globalBest = { ...restartBest, path };
+      globalRestart = restart;
     }
   };
+  const stopped = (): AnnealingProgress | null => {
+    if (isCancelled()) return progress('cancelled', 'Annealing cancelled');
+    if (performance.now() - started >= config.maxRuntimeMs) {
+      return progress('resource-limit', 'Maximum runtime reached during annealing');
+    }
+    return null;
+  };
 
-  onProgress(progress('running', 'Annealing initialization'));
-  for (let restart = 0; restart < config.restarts; restart++) {
-    let current = restart === 0
-      ? bestCenters.map((point) => ({ ...point }))
-      : Array.from({ length: config.particleCount }, () => ({
-          x: geometry.bounds.minX + random() * config.width,
-          y: geometry.bounds.minY + random() * config.height,
-        }));
-    let currentScore = score(current);
-    let bestSample = currentScore;
-    consider(current);
+  const diagonal = Math.hypot(config.width, config.height);
+  if (!Number.isFinite(diagonal)) throw new RangeError('Rectangle dimensions are too large');
+  for (restart = 0; restart < config.restarts; restart++) {
+    const { centers: initial, columns, rows } = gridPlacement(config.width, config.height, config.particleCount, random);
+    if (!validOrdering(initial, columns, rows)) {
+      throw new RangeError('Rectangle dimensions are too small to represent the initial grid');
+    }
+    const initialEvaluation = evaluateArrangement(config.width, config.height, initial);
+    restartBest = {
+      radius: initialEvaluation.radius, centers: copy(initial), evaluation: initialEvaluation,
+      initialCenters: copy(initial), path: [copy(initial)],
+    };
+    if (!globalBest || restartBest.radius < globalBest.radius) {
+      globalBest = restartBest;
+      globalRestart = restart;
+    }
+    let current = copy(initial);
+    let currentSampled = score(current);
+    let currentViolation = 0;
     for (let iteration = 0; iteration < config.iterations; iteration++) {
       if (iteration % 128 === 0) {
-        if (isCancelled()) return progress('cancelled', 'Annealing cancelled');
-        if (performance.now() - started >= config.maxRuntimeMs) {
-          return progress('resource-limit', 'Maximum runtime reached during annealing');
-        }
+        const early = stopped();
+        if (early) return early;
         onProgress(progress('running', `Annealing (${restart + 1}/${config.restarts}), iteration ${iteration}/${config.iterations}`));
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
-        if (isCancelled()) return progress('cancelled', 'Annealing cancelled');
-        if (performance.now() - started >= config.maxRuntimeMs) {
-          return progress('resource-limit', 'Maximum runtime reached during annealing');
-        }
+        const late = stopped();
+        if (late) return late;
       }
-      const fraction = iteration / Math.max(1, config.iterations - 1);
-      const temperature = Math.hypot(config.width, config.height) * 0.1 * Math.pow(0.001, fraction);
+      const fraction = config.iterations === 1 ? 1 : iteration / (config.iterations - 1);
+      const temperature = diagonal * 0.1 * Math.pow(0.001, fraction);
+      // The ordering penalty grows as the system cools, so violations are tolerated early and rejected late.
+      const penaltyWeight = 0.05 * Math.pow(1000, fraction);
+      const finalPhase = fraction >= 0.9;
+      if (finalPhase && !validOrdering(current, columns, rows)) {
+        current = copy(restartBest.centers);
+        currentSampled = score(current);
+        currentViolation = 0;
+      }
       const step = 0.02 + 0.48 * Math.pow(1 - fraction, 2);
-      const candidate = current.map((point) => ({ ...point }));
+      const candidate = copy(current);
       const particle = candidate[Math.floor(random() * config.particleCount)];
       particle.x = Math.max(geometry.bounds.minX, Math.min(geometry.bounds.maxX, particle.x + (random() * 2 - 1) * config.width * step));
       particle.y = Math.max(geometry.bounds.minY, Math.min(geometry.bounds.maxY, particle.y + (random() * 2 - 1) * config.height * step));
-      const candidateScore = score(candidate);
-      if (candidateScore < bestSample) {
-        bestSample = candidateScore;
+      const sampled = score(candidate);
+      const violation = orderViolation(candidate, columns, rows);
+      const valid = validOrdering(candidate, columns, rows);
+      if (sampled < restartBest.radius && valid) {
         consider(candidate);
       }
-      const delta = candidateScore - currentScore;
+      if (finalPhase && !valid) continue;
+      const delta = sampled + penaltyWeight * violation - (currentSampled + penaltyWeight * currentViolation);
       if (delta <= 0 || random() < Math.exp(-delta / temperature)) {
         current = candidate;
-        currentScore = candidateScore;
+        currentSampled = sampled;
+        currentViolation = violation;
       }
     }
   }
