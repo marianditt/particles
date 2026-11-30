@@ -79,15 +79,6 @@ function stationaryAngles(harmonic: Harmonic, lo: number, hi: number): number[] 
   return result;
 }
 
-function addHarmonicCandidates(
-  angles: number[],
-  harmonic: Harmonic,
-  lo: number,
-  hi: number,
-): void {
-  angles.push(...stationaryAngles(harmonic, lo, hi));
-}
-
 export function evaluateWithGeometry(
   geometry: ContainerGeometry,
   centers: readonly Point[],
@@ -110,6 +101,19 @@ export function evaluateWithGeometry(
   if (breakpoints[breakpoints.length - 1] < Math.PI - ANGLE_EPS) breakpoints.push(Math.PI);
 
   const candidates = [...breakpoints];
+  let radius = -Infinity;
+  let criticalAngle = 0;
+  const consider = (harmonic: Harmonic, lo: number, hi: number) => {
+    const stationary = stationaryAngles(harmonic, lo, hi);
+    candidates.push(...stationary);
+    for (const theta of [lo, hi, ...stationary]) {
+      const value = harmonic.cos * Math.cos(theta) + harmonic.sin * Math.sin(theta);
+      if (value > radius) {
+        radius = value;
+        criticalAngle = normalizeAngle(theta);
+      }
+    }
+  };
   for (let interval = 0; interval + 1 < breakpoints.length; interval++) {
     const lo = breakpoints[interval];
     const hi = breakpoints[interval + 1];
@@ -119,14 +123,12 @@ export function evaluateWithGeometry(
     const support = geometry.projectionHarmonics(midpoint);
     const leftParticle = centers[sorted[0].index];
     const rightParticle = centers[sorted[sorted.length - 1].index];
-    addHarmonicCandidates(
-      candidates,
+    consider(
       { cos: leftParticle.x - support.lower.cos, sin: leftParticle.y - support.lower.sin },
       lo,
       hi,
     );
-    addHarmonicCandidates(
-      candidates,
+    consider(
       { cos: support.upper.cos - rightParticle.x, sin: support.upper.sin - rightParticle.y },
       lo,
       hi,
@@ -134,8 +136,7 @@ export function evaluateWithGeometry(
     for (let i = 0; i + 1 < sorted.length; i++) {
       const before = centers[sorted[i].index];
       const after = centers[sorted[i + 1].index];
-      addHarmonicCandidates(
-        candidates,
+      consider(
         { cos: (after.x - before.x) / 2, sin: (after.y - before.y) / 2 },
         lo,
         hi,
@@ -144,19 +145,8 @@ export function evaluateWithGeometry(
   }
 
   const criticalAngles = uniqueAngles(candidates.map(normalizeAngle));
-  let radius = -Infinity;
-  let criticalAngle = 0;
-  let activeConstraint: ActiveConstraint = { type: 'left-boundary', particleIndices: [0] };
-  for (const theta of criticalAngles) {
-    const current = evaluateAt(geometry, centers, theta);
-    if (current.value > radius) {
-      radius = current.value;
-      criticalAngle = theta;
-      activeConstraint = current.active;
-    }
-  }
-
-  return { radius: Math.max(0, radius), criticalAngle, activeConstraint, criticalAngles };
+  const current = evaluateAt(geometry, centers, criticalAngle);
+  return { radius: Math.max(0, current.value), criticalAngle, activeConstraint: current.active, criticalAngles };
 }
 
 export function evaluateArrangement(

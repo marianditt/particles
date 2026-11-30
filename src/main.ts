@@ -1,7 +1,7 @@
 import './style.css';
 import { evaluateArrangement } from './evaluator';
 import { Rectangle, type Point } from './geometry';
-import type { AnnealingConfig, AnnealingProgress, BestState } from './annealing';
+import type { AnnealingConfig, AnnealingProgress, BestState, CurrentState } from './annealing';
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const element = document.getElementById(id);
@@ -20,17 +20,58 @@ const errorElement = $('error');
 const startButton = $<HTMLButtonElement>('start');
 const cancelButton = $<HTMLButtonElement>('cancel');
 const recalculateButton = $<HTMLButtonElement>('recalculate');
-const jsonButton = $<HTMLButtonElement>('json');
-const csvButton = $<HTMLButtonElement>('csv');
 const phaseElement = $('phase');
 const certificationElement = $('certification');
 const statsElement = $('stats');
-const coordinatesElement = $('coordinates');
 const criticalElement = $('critical');
 
 let worker: Worker | null = null;
 let lastProgress: AnnealingProgress | null = null;
 let lastConfig: AnnealingConfig | null = null;
+
+const numberInputs = Array.from(form.querySelectorAll<HTMLInputElement>('input[type="number"]'));
+for (const input of numberInputs) {
+  const message = document.createElement('span');
+  message.id = `${input.id}-error`;
+  message.className = 'field-error';
+  input.setAttribute('aria-describedby', message.id);
+  input.after(message);
+}
+
+function validateInput(input: HTMLInputElement, reveal: boolean): boolean {
+  input.setCustomValidity('');
+  const value = input.valueAsNumber;
+  if (input.value !== '' && !Number.isFinite(value)) {
+    input.setCustomValidity('Enter a finite number.');
+  } else if (['width', 'height', 'runtime'].includes(input.id) && input.value !== '' && value <= 0) {
+    input.setCustomValidity('Enter a number greater than zero.');
+  } else if (input.id === 'runtime' && input.value !== '' && !Number.isFinite(value * 1000)) {
+    input.setCustomValidity('Maximum runtime is too large.');
+  } else if (input.step === '1' && input.value !== '' && !Number.isSafeInteger(value)) {
+    input.setCustomValidity('Enter a whole number within the safe integer range.');
+  } else if (['width', 'height'].includes(input.id) && input.value !== '' &&
+    Number.isFinite(widthInput.valueAsNumber) && Number.isFinite(heightInput.valueAsNumber) &&
+    !Number.isFinite(Math.hypot(widthInput.valueAsNumber, heightInput.valueAsNumber))) {
+    input.setCustomValidity('Rectangle dimensions are too large.');
+  }
+  if (reveal) {
+    input.dataset.touched = 'true';
+    input.setAttribute('aria-invalid', String(!input.validity.valid));
+    $(`${input.id}-error`).textContent = input.validationMessage;
+  }
+  return input.validity.valid;
+}
+
+for (const input of numberInputs) {
+  input.addEventListener('input', () => {
+    validateInput(input, true);
+    if (input === widthInput || input === heightInput) {
+      const other = input === widthInput ? heightInput : widthInput;
+      validateInput(other, other.dataset.touched === 'true');
+    }
+  });
+  input.addEventListener('blur', () => validateInput(input, true));
+}
 
 function numberValue(id: string): number {
   const value = Number($<HTMLInputElement>(id).value);
@@ -54,7 +95,7 @@ function readConfig(): AnnealingConfig {
   if (seconds <= 0 || !Number.isFinite(seconds * 1000)) throw new Error('Maximum runtime must be positive');
   return {
     width, height, maxRuntimeMs: seconds * 1000,
-    particleCount: integer('particleCount', 'Particle count', 1, 10),
+    particleCount: integer('particleCount', 'Particle count', 1),
     seed: integer('seed', 'Random seed', 0, 0xffffffff),
     directionCount: integer('annealingDirections', 'Sampled directions', 4, 720),
     iterations: integer('annealingIterations', 'Iterations', 1),
@@ -85,12 +126,11 @@ function setActive(active: boolean): void {
 
 function clearResults(): void {
   lastProgress = null;
-  recalculateButton.disabled = jsonButton.disabled = csvButton.disabled = true;
+  recalculateButton.disabled = true;
   phaseElement.textContent = 'Idle';
   certificationElement.textContent = 'No result yet';
   certificationElement.className = 'certification';
   statsElement.replaceChildren();
-  coordinatesElement.textContent = 'Coordinates will appear when an arrangement is available.';
   criticalElement.textContent = 'Start an optimization to inspect its best-known arrangement.';
   draw();
 }
@@ -107,17 +147,8 @@ function render(progress: AnnealingProgress): void {
     stat('Sampled evaluations', progress.evaluations.toLocaleString()),
     stat('Elapsed', `${format(progress.elapsedMs / 1000)} s`),
   );
-  const list = document.createElement('ol');
-  list.className = 'coordinate-list';
-  best.centers.forEach((point, index) => {
-    const item = document.createElement('li');
-    item.textContent = `P${index + 1}  (${format(point.x)}, ${format(point.y)})`;
-    list.append(item);
-  });
-  coordinatesElement.replaceChildren(list);
   const constraint = best.evaluation.activeConstraint;
   criticalElement.textContent = `Global best: critical direction ${format(best.evaluation.criticalAngle * 180 / Math.PI)}° · ${constraint.type.replaceAll('-', ' ')} · ${constraint.particleIndices.map((i) => `P${i + 1}`).join(' and ')}`;
-  jsonButton.disabled = csvButton.disabled = false;
   recalculateButton.disabled = worker !== null;
   draw();
 }
@@ -125,6 +156,11 @@ function render(progress: AnnealingProgress): void {
 form.addEventListener('submit', (event) => {
   event.preventDefault();
   errorElement.textContent = '';
+  const valid = numberInputs.map((input) => validateInput(input, true)).every(Boolean);
+  if (!valid) {
+    numberInputs.find((input) => !input.validity.valid)?.focus();
+    return;
+  }
   let config: AnnealingConfig;
   try {
     config = readConfig();
@@ -137,8 +173,17 @@ form.addEventListener('submit', (event) => {
   clearResults();
   phaseElement.textContent = 'Starting optimization';
   worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
-  worker.onmessage = (event: MessageEvent<AnnealingProgress | { type: 'error'; message: string }>) => {
+  worker.onmessage = (event: MessageEvent<AnnealingProgress | { type: 'error'; message: string } |
+    { type: 'iteration'; current: CurrentState; iteration: number; restart: number }>) => {
     if ('type' in event.data) {
+      if (event.data.type === 'iteration') {
+        if (lastProgress && lastConfig) {
+          lastProgress = { ...lastProgress, current: event.data.current };
+          phaseElement.textContent = `Annealing (${event.data.restart}/${lastConfig.restarts}), iteration ${event.data.iteration}/${lastConfig.iterations} · running`;
+          drawCurrent();
+        }
+        return;
+      }
       errorElement.textContent = event.data.message;
       phaseElement.textContent = 'Optimization failed';
       worker?.terminate();
@@ -168,6 +213,12 @@ $<HTMLButtonElement>('reset').addEventListener('click', () => {
   worker?.terminate();
   worker = null;
   form.reset();
+  for (const input of numberInputs) {
+    input.setCustomValidity('');
+    input.removeAttribute('aria-invalid');
+    delete input.dataset.touched;
+    $(`${input.id}-error`).textContent = '';
+  }
   lastConfig = null;
   errorElement.textContent = '';
   clearResults();
@@ -191,36 +242,11 @@ recalculateButton.addEventListener('click', () => {
   }
 });
 
-function download(filename: string, content: string, mime: string): void {
-  const url = URL.createObjectURL(new Blob([content], { type: mime }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
-}
+type DisplayState = Pick<BestState, 'centers' | 'radius' | 'initialCenters' | 'path'> & {
+  evaluation: CurrentState['evaluation'];
+};
 
-jsonButton.addEventListener('click', () => {
-  if (!lastProgress || !lastConfig) return;
-  const best = lastProgress.globalBest;
-  download('particle-blocking-result.json', JSON.stringify({
-    method: 'annealing', configuration: lastConfig, status: lastProgress.status,
-    certification: lastProgress.certification, bestRadius: best.radius, centers: best.centers,
-    initialCenters: best.initialCenters, path: best.path,
-    criticalAngleRadians: best.evaluation.criticalAngle, activeConstraint: best.evaluation.activeConstraint,
-    elapsedMs: lastProgress.elapsedMs, heuristicEvaluations: lastProgress.evaluations,
-  }, null, 2), 'application/json');
-});
-
-csvButton.addEventListener('click', () => {
-  if (!lastProgress) return;
-  const best = lastProgress.globalBest;
-  const lines = ['particle,x,y,radius'];
-  best.centers.forEach((point, index) => lines.push(`${index + 1},${point.x},${point.y},${best.radius}`));
-  download('particle-centers.csv', lines.join('\n'), 'text/csv');
-});
-
-function drawState(canvas: HTMLCanvasElement, best: BestState | null, width: number, height: number): void {
+function drawState(canvas: HTMLCanvasElement, best: DisplayState | null, width: number, height: number, sampled = false): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const w = canvas.clientWidth;
@@ -325,13 +351,26 @@ function drawState(canvas: HTMLCanvasElement, best: BestState | null, width: num
   });
   ctx.fillStyle = '#9aa8bc';
   ctx.font = '12px system-ui, sans-serif';
-  ctx.fillText(`r = ${format(radius)}`, 12, 20);
+  ctx.fillText(`${sampled ? 'sampled r' : 'r'} = ${format(radius)}`, 12, 20);
+}
+
+function drawCurrent(): void {
+  const width = lastConfig?.width ?? Number(widthInput.value);
+  const height = lastConfig?.height ?? Number(heightInput.value);
+  const progress = lastProgress;
+  const current = progress ? {
+    ...progress.restartBest,
+    centers: progress.current.centers,
+    radius: progress.current.evaluation.radius,
+    evaluation: progress.current.evaluation,
+  } : null;
+  drawState(restartCanvas, current, width, height, true);
 }
 
 function draw(): void {
   const width = lastConfig?.width ?? Number(widthInput.value);
   const height = lastConfig?.height ?? Number(heightInput.value);
-  drawState(restartCanvas, lastProgress?.restartBest ?? null, width, height);
+  drawCurrent();
   drawState(globalCanvas, lastProgress?.globalBest ?? null, width, height);
 }
 

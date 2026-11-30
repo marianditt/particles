@@ -23,12 +23,18 @@ export interface BestState {
   path: Point[][];
 }
 
+export interface CurrentState {
+  centers: Point[];
+  evaluation: Pick<Evaluation, 'radius' | 'criticalAngle' | 'activeConstraint'>;
+}
+
 export interface AnnealingProgress {
   status: AnnealingStatus;
   phase: string;
   certification: string;
   restartBest: BestState;
   globalBest: BestState;
+  current: CurrentState;
   restart: number;
   evaluations: number;
   elapsedMs: number;
@@ -80,26 +86,44 @@ function validOrdering(centers: readonly Point[], columns: readonly number[], ro
   return true;
 }
 
-export function sampledRadius(width: number, height: number, centers: readonly Point[], directionCount: number): number {
-  let radius = 0;
+function sampledEvaluation(width: number, height: number, centers: readonly Point[], directionCount: number): CurrentState['evaluation'] {
+  let radius = -Infinity;
+  let criticalAngle = 0;
+  let activeConstraint: Evaluation['activeConstraint'] = { type: 'left-boundary', particleIndices: [0] };
+  const consider = (value: number, theta: number, type: Evaluation['activeConstraint']['type'], first: number, second?: number) => {
+    if (value > radius) {
+      radius = value;
+      criticalAngle = theta;
+      activeConstraint = { type, particleIndices: second === undefined ? [first] : [first, second] };
+    }
+  };
   for (let i = 0; i < directionCount; i++) {
     const theta = i * Math.PI / directionCount;
     const cosine = Math.cos(theta);
     const sine = Math.sin(theta);
     const support = (width * Math.abs(cosine) + height * Math.abs(sine)) / 2;
-    const projections = centers.map((point) => point.x * cosine + point.y * sine).sort((a, b) => a - b);
-    radius = Math.max(radius, projections[0] + support, support - projections[projections.length - 1]);
+    const projections = centers.map((point, index) => ({ index, value: point.x * cosine + point.y * sine }))
+      .sort((a, b) => a.value - b.value || a.index - b.index);
+    consider(projections[0].value + support, theta, 'left-boundary', projections[0].index);
+    const last = projections[projections.length - 1];
+    consider(support - last.value, theta, 'right-boundary', last.index);
     for (let j = 1; j < projections.length; j++) {
-      radius = Math.max(radius, (projections[j] - projections[j - 1]) / 2);
+      consider((projections[j].value - projections[j - 1].value) / 2, theta, 'adjacent-gap',
+        projections[j - 1].index, projections[j].index);
     }
   }
-  return radius;
+  return { radius, criticalAngle, activeConstraint };
+}
+
+export function sampledRadius(width: number, height: number, centers: readonly Point[], directionCount: number): number {
+  return sampledEvaluation(width, height, centers, directionCount).radius;
 }
 
 export async function anneal(
   config: AnnealingConfig,
   onProgress: (progress: AnnealingProgress) => void,
   isCancelled: () => boolean,
+  onIteration: (current: CurrentState, iteration: number, restart: number) => void = () => {},
 ): Promise<AnnealingProgress> {
   const started = performance.now();
   const geometry = new Rectangle(config.width, config.height);
@@ -117,20 +141,21 @@ export async function anneal(
   let globalRestart = -1;
   let restartBest!: BestState;
   let globalBest: BestState | null = null;
+  let currentState!: CurrentState;
   const progress = (status: AnnealingStatus, phase: string): AnnealingProgress => ({
     status, phase,
-    certification: 'Heuristic solution; sampled directions guide the search. The displayed radius is validated over all directions, but global optimality is not certified.',
-    restartBest, globalBest: globalBest ?? restartBest,
+    certification: 'Heuristic solution; the current radius uses sampled directions. Best radii are validated over all directions, but global optimality is not certified.',
+    restartBest, globalBest: globalBest ?? restartBest, current: currentState,
     restart: Math.min(restart + 1, config.restarts), evaluations, elapsedMs: performance.now() - started, seed: config.seed,
   });
   const score = (centers: Point[]) => {
     evaluations++;
-    return sampledRadius(config.width, config.height, centers, config.directionCount);
+    return sampledEvaluation(config.width, config.height, centers, config.directionCount);
   };
   // Only order-valid arrangements may become a best state.
   const consider = (centers: Point[]) => {
     const evaluation = evaluateArrangement(config.width, config.height, centers);
-    if (evaluation.radius >= restartBest.radius) return;
+    if (evaluation.radius >= restartBest.radius) return false;
     restartBest = {
       ...restartBest, radius: evaluation.radius, centers: copy(centers), evaluation,
       path: [...restartBest.path, copy(centers)],
@@ -142,6 +167,7 @@ export async function anneal(
       globalBest = { ...restartBest, path };
       globalRestart = restart;
     }
+    return true;
   };
   const stopped = (): AnnealingProgress | null => {
     if (isCancelled()) return progress('cancelled', 'Annealing cancelled');
@@ -169,6 +195,7 @@ export async function anneal(
     }
     let current = copy(initial);
     let currentSampled = score(current);
+    currentState = { centers: current, evaluation: currentSampled };
     let currentViolation = 0;
     for (let iteration = 0; iteration < config.iterations; iteration++) {
       if (iteration % 128 === 0) {
@@ -197,15 +224,19 @@ export async function anneal(
       const sampled = score(candidate);
       const violation = orderViolation(candidate, columns, rows);
       const valid = validOrdering(candidate, columns, rows);
-      if (sampled < restartBest.radius && valid) {
-        consider(candidate);
+      const improved = sampled.radius < restartBest.radius && valid && consider(candidate);
+      if (!finalPhase || valid) {
+        const delta = sampled.radius + penaltyWeight * violation - (currentSampled.radius + penaltyWeight * currentViolation);
+        if (delta <= 0 || random() < Math.exp(-delta / temperature)) {
+          current = candidate;
+          currentSampled = sampled;
+          currentViolation = violation;
+        }
       }
-      if (finalPhase && !valid) continue;
-      const delta = sampled + penaltyWeight * violation - (currentSampled + penaltyWeight * currentViolation);
-      if (delta <= 0 || random() < Math.exp(-delta / temperature)) {
-        current = candidate;
-        currentSampled = sampled;
-        currentViolation = violation;
+      currentState = { centers: current, evaluation: currentSampled };
+      onIteration(currentState, iteration + 1, restart + 1);
+      if (improved) {
+        onProgress(progress('running', `Annealing (${restart + 1}/${config.restarts}), iteration ${iteration + 1}/${config.iterations}`));
       }
     }
   }

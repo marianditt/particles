@@ -19,6 +19,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       self.postMessage(progress);
     },
     () => cancelled,
+    (current, iteration, restart) => self.postMessage({ type: 'iteration', current, iteration, restart }),
   )
     .then((progress) => self.postMessage(progress))
     .catch((error: unknown) => {

@@ -72,6 +72,17 @@ describe('continuous angular objective evaluator', () => {
     }
   });
 
+  it('matches dense directional sampling for larger irregular arrangements', () => {
+    const centers = Array.from({ length: 24 }, (_, i) => ({
+      x: 4 * Math.sin(i * 2.4),
+      y: 1.8 * Math.cos(i * 1.7),
+    }));
+    const result = evaluateArrangement(10, 4, centers);
+    const sampled = denseMaximum(10, 4, centers);
+    expect(result.radius + 1e-8).toBeGreaterThanOrEqual(sampled);
+    expect(result.radius - sampled).toBeLessThan(2e-4);
+  });
+
   it('rejects centers outside the rectangle and an empty arrangement', () => {
     expect(() => evaluateArrangement(2, 2, [{ x: 1.1, y: 0 }])).toThrow(/inside/);
     expect(() => evaluateArrangement(2, 2, [])).toThrow(/at least one/i);
